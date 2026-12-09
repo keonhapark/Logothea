@@ -24,7 +24,8 @@ import java.util.regex.Pattern;
  * <p>흐름:
  * <ol>
  *     <li>ticker 정규식 검증 (실패 시 IllegalArgumentException → 컨트롤러가 400)</li>
- *     <li>{@link LazyFetchService} Bean 이 있으면 {@code ensureExists} 로 미존재 데이터 동기 fetch.
+ *     <li>{@link LazyFetchService} Bean 이 있으면 저장 데이터를 먼저 읽고, 빠진 것이 있을 때만
+ *         {@code ensureExists} 로 미존재 데이터 동기 fetch.
  *         {@link LazyFetchResult#allFailed()} && Stock 도 없음 → empty Optional (503)</li>
  *     <li>Stock 없으면 empty Optional (503)</li>
  *     <li>StockMeta / DailyBar(30개) / EarningsResult(4건) / 가장 가까운 미래 EarningsCalendar 통합</li>
@@ -95,6 +96,14 @@ public class StockDetailService {
 
         // ─── 1. Lazy fetch (Bean 존재 시) ─────────────────────────────
         if (allowExternalFetch && lazyFetchService.isPresent()) {
+            // ensureExists 는 Stock · 메타 · 일봉 · 어닝 결과 중 빠진 것만 받아 온다. 넷이 다 저장돼 있으면
+            // 아무것도 받지 않고 확인 조회 4개만 하므로, 먼저 읽어 보고 빠진 것이 있을 때만 부른다.
+            // 저장 데이터가 다 있는 대부분의 요청에서 같은 조회를 두 번 하지 않는다(요청당 쿼리 9 → 5).
+            Optional<StockDetailResponse> stored = readStored(ticker);
+            if (stored.isPresent() && hasEverythingLazyFetchFills(stored.get())) {
+                return stored;
+            }
+
             LazyFetchResult result;
             try {
                 result = lazyFetchService.get().ensureExists(ticker);
@@ -114,6 +123,21 @@ public class StockDetailService {
             }
         }
 
+        return readStored(ticker);
+    }
+
+    /**
+     * {@link LazyFetchService#ensureExists} 가 채우는 네 가지(Stock · 메타 · 일봉 · 어닝 결과)가 모두 있는지.
+     * 다음 어닝 일정은 ensureExists 가 받지 않으므로 보지 않는다.
+     */
+    private static boolean hasEverythingLazyFetchFills(StockDetailResponse detail) {
+        return detail.basic() != null
+                && !detail.chart30d().isEmpty()
+                && !detail.earningsHistory().isEmpty();
+    }
+
+    /** 외부 호출 없이 저장된 데이터로 상세를 만든다. Stock 이 없으면 empty. */
+    private Optional<StockDetailResponse> readStored(String ticker) {
         // ─── 2. Stock 조회 ─────────────────────────────────────────────
         Optional<Stock> stockOpt = stockRepository.findByTicker(ticker);
         if (stockOpt.isEmpty()) {

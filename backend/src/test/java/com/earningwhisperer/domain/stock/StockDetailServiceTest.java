@@ -30,6 +30,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 /**
@@ -108,10 +109,8 @@ class StockDetailServiceTest {
     class WithLazyFetch {
 
         @Test
-        @DisplayName("ensureExists 정상 + 모든 데이터 적재 → 정상 응답 (partial=false)")
+        @DisplayName("저장 데이터가 모두 있으면 ensureExists 없이 정상 응답 (partial=false)")
         void full_success() {
-            given(lazyFetchService.ensureExists("AAPL")).willReturn(allFetchedResult("AAPL"));
-
             Stock aapl = stockOf(1L, "AAPL", "Apple Inc.", "TECH", true);
             given(stockRepository.findByTicker("AAPL")).willReturn(Optional.of(aapl));
             given(stockMetaRepository.findByStock_Id(1L)).willReturn(Optional.of(metaOf(aapl)));
@@ -147,6 +146,8 @@ class StockDetailServiceTest {
             assertThat(r.nextEarning()).isNotNull();
             assertThat(r.partial()).isFalse();
             assertThat(r.ai()).isNull();
+            verify(lazyFetchService, never()).ensureExists(anyString());
+            verify(stockRepository, times(1)).findByTicker("AAPL");
         }
 
         @Test
@@ -324,6 +325,8 @@ class StockDetailServiceTest {
 
             assertThat(result).isPresent();
             assertThat(result.get().partial()).isTrue();
+            // 어닝 결과가 비어 있으므로 ensureExists 로 채우기를 시도한다.
+            verify(lazyFetchService).ensureExists("AAPL");
         }
 
         @Test
